@@ -58,7 +58,3 @@ The notebooks report ACC, NMI, ARI, weighted F1 and purity. Labels are used for 
 - Some old cells had issues with sample indexing, VAE sampling, k-means initialization or cluster-label matching. These are corrected rather than copied unchanged. In particular, unmatched clusters are no longer assigned to the majority true class when computing ACC/F1.
 
 Reuters needs prepared data or the RCV1 preparation cells in `reuters_fashion.ipynb`. The original Reuters sample IDs and vocabulary were not saved, and the thesis does not specify its convolutional text preprocessing. The image CNN follows the image architecture. The previous GitHub square-padding text CNN is retained as an optional reconstructed experiment (`run_padded_text_conv`); its feature layout depends on vocabulary order and does not recover the historical Reuters convolutional result.
-
-These notebooks contain the experiments and analysis needed to rerun the project. Short example runs check that the code works; they are not reproductions of the thesis scores. The thesis remains the record of the historical results.
-
-Small CPU runs were checked for every notebook and all nine deep-clustering methods. The checks included real MNIST/Fashion-MNIST subsets, synthetic data, proximal updates and checkpoint continuation. Reuters preparation was checked with a small input fixture.
