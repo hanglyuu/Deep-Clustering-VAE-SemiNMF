@@ -22,20 +22,22 @@ flowchart TD
     F -.->|"Gradient updates encoder"| E
 ```
 
-Stack the posterior means into $M \in \mathbb{R}^{N \times d}$, where $N$ is the number of samples and $d$ the latent dimension. Semi-NMF fits $M \approx YC$ using $K$ cluster centers. Each row of $Y \in [0,1]^{N \times K}$ gives one sample’s cluster weights. Each row of $C \in \mathbb{R}^{K \times d}$ is a center whose coordinates can be positive or negative. For MNIST with $K=d=10$, a digit has ten latent coordinates and ten membership weights. If its assignment row is one-hot, $y_i C$ selects exactly one center and its factorization error becomes the squared distance to that center.
+Stack the posterior means into a real-valued matrix *M* of shape `N × d`, where *N* is the number of samples and *d* is the latent dimension. Semi-NMF fits `M ≈ Y @ C` using *K* cluster centers. The assignment matrix *Y* has shape `N × K`. Each row gives one sample’s cluster weights, all in `[0, 1]`. The center matrix *C* has shape `K × d`, and its coordinates can be positive or negative. For MNIST with `K = d = 10`, a digit has ten latent coordinates and ten membership weights. If its assignment row is one-hot, the weighted sum selects exactly one center and the factorization error becomes the squared distance to that center.
 
 ## From pretraining to cluster labels
 
-1. **Pretrain the VAE.** Learn an initial representation using reconstruction loss and a KL penalty. Image experiments use binary cross-entropy on pixels scaled to $[0,1]$. The fully connected Reuters experiment uses mean squared error on TF-IDF features.
-2. **Initialize the factors.** Encode the dataset, seed $C$ with k-means++ on the posterior means, and start $Y$ with random weights. Each sample keeps its own assignment row across minibatches.
-3. **Alternate two updates per minibatch.** With $Y$ fixed, one Adam optimizer updates $C$ and the VAE. Run the encoder and decoder again with the updated weights. With $C$ fixed, a second Adam optimizer updates the batch’s rows of $Y$ and the VAE. The smooth loss for minibatch $B$ is
+1. **Pretrain the VAE.** Learn an initial representation using reconstruction loss and a KL penalty. Image experiments use binary cross-entropy on pixels scaled to `[0, 1]`. The fully connected Reuters experiment uses mean squared error on TF-IDF features.
+2. **Initialize the factors.** Encode the dataset, seed *C* with k-means++ on the posterior means, and start *Y* with random weights. Each sample keeps its own assignment row across minibatches.
+3. **Alternate two updates per minibatch.** With *Y* fixed, one Adam optimizer updates *C* and the VAE. Run the encoder and decoder again with the updated weights. With *C* fixed, a second Adam optimizer updates the batch’s rows of *Y* and the VAE. The smooth loss for minibatch *B* is
 
-   $$
-   \mathcal{L}_{\mathrm{recon}} + \beta\,\mathcal{L}_{\mathrm{KL}} + \lambda\,\mathrm{MSE}(M_B, Y_B C).
-   $$
+   `loss(B) = reconstruction(B) + β × KL(B) + λ × MSE(M[B], Y[B] @ C)`
 
-   The KL weight warms up from pretraining onward. The factorization weight ramps up once joint training starts. Its gradient moves the encoder’s embeddings as well as the factors.
-4. **Sharpen the assignments.** After the second Adam step, the default update clips the batch’s weights to $[0,1]$ and applies Exclusive Lasso shrinkage to discourage several large weights in the same row. Adaptive PRIMP (`binary_mode='improved'`) takes the midpoint $t$ of each row’s two largest entries and applies $y \leftarrow \operatorname{clip}(y + \kappa(y-t), 0, 1)$. For a row starting this step at $[0.50, 0.35, 0.15]$, the threshold is $0.425$. Only the first entry moves up. Rows can remain soft and their weights need not sum to one.
+   Here `M[B]` and `Y[B]` select the rows for the current minibatch, and `@` denotes matrix multiplication. The KL weight warms up from pretraining onward. The factorization weight ramps up once joint training starts. Its gradient moves the encoder’s embeddings as well as the factors.
+4. **Sharpen the assignments.** After the second Adam step, the default update clips the batch’s weights to `[0, 1]` and applies Exclusive Lasso shrinkage to discourage several large weights in the same row. Adaptive PRIMP (`binary_mode='improved'`) takes the midpoint *t* of each row’s two largest entries and updates each entry *v* in that row.
+
+   *v* ← clip(*v* + κ(*v* − *t*), 0, 1).
+
+   For a row starting this step at `[0.50, 0.35, 0.15]`, the threshold is 0.425. Only the first entry moves up. Rows can remain soft and their weights need not sum to one.
 5. **Evaluate the partition.** Each sample’s largest weight gives its predicted cluster. Class labels enter only when scoring. Hungarian matching aligns arbitrary cluster IDs with class IDs for accuracy (ACC) and weighted F1. The notebooks also report normalized mutual information (NMI), adjusted Rand index (ARI), and purity. With `split='all'`, MNIST training and test images form a single clustering pool.
 
 ## Run the MNIST example
@@ -49,7 +51,7 @@ jupyter lab mnist.ipynb
 
 The default run samples **2,000 images**, uses a fully connected VAE with **10 latent dimensions**, and trains for **5 pretraining + 20 joint epochs**. MNIST downloads on first use. Set `architecture='conv'` to try the convolutional VAE or `n_samples=None` to use the whole pool. The experiment notebooks import their common code with `%run ./functions.ipynb` and can be run independently from this directory.
 
-The notebook displays training curves, evaluation scores and a heatmap of $Y$. Set `save_results=True` to export the embeddings, assignments and centers in `results/mnist/embedding.npz`, alongside `history.csv` and `metrics.csv`.
+The notebook displays training curves, evaluation scores and a heatmap of *Y*. Set `save_results=True` to export the embeddings, assignments and centers in `results/mnist/embedding.npz`, alongside `history.csv` and `metrics.csv`.
 
 ## Results reported in the thesis
 
