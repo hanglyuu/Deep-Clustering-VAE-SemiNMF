@@ -50,11 +50,3 @@ This keeps the two separate Adam optimizers from the original notebooks. Cluster
 The notebooks report ACC, NMI, ARI, weighted F1 and purity. Labels are used for evaluation, not for the training loss. MNIST/Fashion-MNIST can use the combined training and test images for clustering; this is a transductive clustering experiment, not held-out classification.
 
 
-
-## A few implementation details
-
-- Standard PRIMP, the adaptive top-two update, and the older accumulated update are separate options. The adaptive update encourages near one-hot assignments; it does not guarantee exactly one active entry.
-- The Exclusive Lasso shrinkage printed in the thesis is preserved for comparison with an exact proximal version. Applying Exclusive Lasso and PRIMP one after the other is not generally the exact proximal map of their combined penalty.
-- Some old cells had issues with sample indexing, VAE sampling, k-means initialization or cluster-label matching. These are corrected rather than copied unchanged. In particular, unmatched clusters are no longer assigned to the majority true class when computing ACC/F1.
-
-Reuters needs prepared data or the RCV1 preparation cells in `reuters_fashion.ipynb`. The original Reuters sample IDs and vocabulary were not saved, and the thesis does not specify its convolutional text preprocessing. The image CNN follows the image architecture. The previous GitHub square-padding text CNN is retained as an optional reconstructed experiment (`run_padded_text_conv`); its feature layout depends on vocabulary order and does not recover the historical Reuters convolutional result.
