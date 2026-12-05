@@ -1,52 +1,83 @@
-# Deep Clustering with VAE and Semi-NMF
+# Deep clustering with a VAE and Semi-NMF
 
-Notebooks for my MSc thesis at TU/e: **Deep Clustering via Joint Variational Autoencoder and Non-negative Matrix Factorization with Proximal Gradient Optimization**.
+A variational autoencoder (VAE) can reconstruct a handwritten digit even when its embedding lies closer to digits of another class. This project asks what happens when the encoder must also produce embeddings that a small set of cluster centers can explain. It trains the VAE and the clustering model end to end. On MNIST, the fully connected joint model reached **83.26% clustering accuracy**, compared with **73.89%** for k-means on frozen VAE embeddings. [Thesis, Table 1](./MasterThesis_HangLyu.pdf#page=34)
 
-The main idea is to learn the representation and the clustering together. A VAE encodes the data into a latent mean `mu`, and the matrix factorization fits `mu ≈ Y @ C`. `Y` contains the cluster assignments and is kept nonnegative; `C` contains the cluster centers and can have negative values. The binary update and Exclusive Lasso encourage clearer assignments in `Y`.
+This repository accompanies Hang Lyu’s MSc thesis at Eindhoven University of Technology, *Deep Clustering via Joint Variational Autoencoder and Non-negative Matrix Factorization with Proximal Gradient Optimization*. [University thesis record](https://research.tue.nl/en/studentTheses/deep-clustering-via-joint-variational-autoencoder-and-non-negativ/)
 
-[Thesis](https://research.tue.nl/p/en/studenttheses/deep-clustering-via-joint-variational-autoencoder-and-non-negativ)
+## How the model works
 
-## Start here
+Each input has two paths through the model. The decoder takes a random sample from the encoder’s posterior distribution and reconstructs the input. The clustering branch uses the posterior mean, giving each sample a deterministic target for matrix factorization.
 
-Install the libraries in your Python environment:
-
-```bash
-pip install torch torchvision numpy scipy scikit-learn pandas matplotlib jupyter
-jupyter notebook
+```mermaid
+flowchart TD
+    X["Input x"] --> E["VAE encoder"]
+    E --> Q["Posterior mean μ and log variance"]
+    Q -->|"Sample z"| D["VAE decoder"]
+    D --> R["Reconstructed input"]
+    Q -->|"Use mean μ"| F["Factorization error"]
+    Y["Sample assignment row y"] --> P["Weighted sum yC"]
+    C["Latent cluster centers C"] --> P
+    P --> F
+    Y --> H["Cluster ID via argmax"]
+    F -.->|"Gradient updates encoder"| E
 ```
 
-Python 3.12 was used for the execution checks.
+Stack the posterior means into $M \in \mathbb{R}^{N \times d}$, where $N$ is the number of samples and $d$ the latent dimension. Semi-NMF fits $M \approx YC$ using $K$ cluster centers. Each row of $Y \in [0,1]^{N \times K}$ gives one sample’s cluster weights. Each row of $C \in \mathbb{R}^{K \times d}$ is a center whose coordinates can be positive or negative. For MNIST with $K=d=10$, a digit has ten latent coordinates and ten membership weights. If its assignment row is one-hot, $y_i C$ selects exactly one center and its factorization error becomes the squared distance to that center.
 
-Open [mnist.ipynb](mnist.ipynb) and run the cells from top to bottom. In VS Code, open the project folder and select the Python environment you installed the libraries into.
+## From pretraining to cluster labels
 
-The experiment settings are ordinary variables near the beginning of each notebook. Start with a small sample and a few epochs, then increase them for a longer run. MNIST and Fashion-MNIST download on the first run. PyTorch uses a GPU when available and otherwise runs on the CPU.
+1. **Pretrain the VAE.** Learn an initial representation using reconstruction loss and a KL penalty. Image experiments use binary cross-entropy on pixels scaled to $[0,1]$. The fully connected Reuters experiment uses mean squared error on TF-IDF features.
+2. **Initialize the factors.** Encode the dataset, seed $C$ with k-means++ on the posterior means, and start $Y$ with random weights. Each sample keeps its own assignment row across minibatches.
+3. **Alternate two updates per minibatch.** With $Y$ fixed, one Adam optimizer updates $C$ and the VAE. Run the encoder and decoder again with the updated weights. With $C$ fixed, a second Adam optimizer updates the batch’s rows of $Y$ and the VAE. The smooth loss for minibatch $B$ is
 
-Keep all the notebooks in the same folder. They use `%run ./functions.ipynb` to load the shared definitions, so you do not need to run `functions.ipynb` separately or follow a numbered notebook sequence.
+   $$
+   \mathcal{L}_{\mathrm{recon}} + \beta\,\mathcal{L}_{\mathrm{KL}} + \lambda\,\mathrm{MSE}(M_B, Y_B C).
+   $$
 
-## Notebooks
+   The KL weight warms up from pretraining onward. The factorization weight ramps up once joint training starts. Its gradient moves the encoder’s embeddings as well as the factors.
+4. **Sharpen the assignments.** After the second Adam step, the default update clips the batch’s weights to $[0,1]$ and applies Exclusive Lasso shrinkage to discourage several large weights in the same row. Adaptive PRIMP (`binary_mode='improved'`) takes the midpoint $t$ of each row’s two largest entries and applies $y \leftarrow \operatorname{clip}(y + \kappa(y-t), 0, 1)$. For a row starting this step at $[0.50, 0.35, 0.15]$, the threshold is $0.425$. Only the first entry moves up. Rows can remain soft and their weights need not sum to one.
+5. **Evaluate the partition.** Each sample’s largest weight gives its predicted cluster. Class labels enter only when scoring. Hungarian matching aligns arbitrary cluster IDs with class IDs for accuracy (ACC) and weighted F1. The notebooks also report normalized mutual information (NMI), adjusted Rand index (ARI), and purity. With `split='all'`, MNIST training and test images form a single clustering pool.
 
-| Notebook | What is in it |
+## Run the MNIST example
+
+From the repository root, install the dependencies and open the main notebook. Run its cells from top to bottom.
+
+```bash
+python -m pip install -r requirements.txt
+jupyter lab mnist.ipynb
+```
+
+The default run samples **2,000 images**, uses a fully connected VAE with **10 latent dimensions**, and trains for **5 pretraining + 20 joint epochs**. MNIST downloads on first use. Set `architecture='conv'` to try the convolutional VAE or `n_samples=None` to use the whole pool. The experiment notebooks import their common code with `%run ./functions.ipynb` and can be run independently from this directory.
+
+The notebook displays training curves, evaluation scores and a heatmap of $Y$. Set `save_results=True` to export the embeddings, assignments and centers in `results/mnist/embedding.npz`, alongside `history.csv` and `metrics.csv`.
+
+## Results reported in the thesis
+
+The table gives clustering accuracy (%) from the original experiments. The notebooks use shorter default runs, and the repository preserves only part of the original training configuration. [Tables 1, 2 and 4](./MasterThesis_HangLyu.pdf)
+
+| Method | MNIST | Fashion-MNIST | Reuters-10K |
+|---|---:|---:|---:|
+| k-means on input features | 52.29 | 51.07 | 69.86 |
+| Frozen VAE → k-means | 73.89 | 60.55 | 74.36 |
+| Frozen VAE → NMF | 66.74 | 58.26 | 74.01 |
+| Joint VAE–Semi-NMF, fully connected | 83.26 | 63.75 | **75.08** |
+| Joint VAE–Semi-NMF, convolutional | **85.68** | **65.04** | 43.01 |
+
+Convolution improved ACC on both image datasets. On Reuters-10K, the fully connected model worked better on the 2,000 TF-IDF features. The public notebook offers two ways to rebuild the four-topic corpus. Its optional convolutional variant pads the feature vector into a square, where neighboring cells depend on vocabulary order. The original document IDs, vocabulary and convolutional layout were not preserved.
+
+## Repository files
+
+| File | What to use it for |
 |---|---|
-| [mnist.ipynb](mnist.ipynb) | Main joint VAE–Semi-NMF experiment, fully connected and convolutional models, training curves and checkpoint/resume |
-| [functions.ipynb](functions.ipynb) | Data loading, evaluation, AE/VAE models, matrix factorization, binary updates and training loops |
-| [baselines.ipynb](baselines.ipynb) | k-means, GMM, NMF, AE/VAE followed by clustering, and MF on fixed embeddings |
-| [deep_clustering.ipynb](deep_clustering.ipynb) | DEC/IDEC, DCN, ADMM clustering, VaDE, pseudo-label DeepCluster and joint VAE+k-means |
-| [spectralnet.ipynb](spectralnet.ipynb) | SpectralNet with Euclidean and learned Siamese affinities |
-| [synthetic.ipynb](synthetic.ipynb) | Circles, moons, blobs, unstructured, anisotropic and varied-variance data; original-space and latent-space comparisons, binary penalty curves |
-| [matrix_factorization.ipynb](matrix_factorization.ipynb) | NMF/Semi-NMF optimizers and the earlier small matrix-factorization experiments |
-| [analysis.ipynb](analysis.ipynb) | Latent plots, confusion matrices, generated digits, cluster-count experiments and ablations |
-| [reuters_fashion.ipynb](reuters_fashion.ipynb) | Fashion-MNIST experiments and Reuters-10K preparation and experiments |
-
-## Main training loop
-
-The VAE is pretrained first. Then each minibatch has two updates:
-
-1. Update `C` and the VAE, with `Y` fixed.
-2. Run the VAE again, then update `Y` and the VAE, with `C` fixed.
-3. Apply the selected Exclusive Lasso and binary updates to `Y`.
-
-This keeps the two separate Adam optimizers from the original notebooks. Clustering uses `mu`; the decoder uses a sampled latent vector. KL warm-up continues from pretraining; MF warm-up starts when joint training begins. `restart_kl=True` restores the earlier KL restart experiment. Binary and exclusivity strengths can increase during joint training.
-
-The notebooks report ACC, NMI, ARI, weighted F1 and purity. Labels are used for evaluation, not for the training loss. MNIST/Fashion-MNIST can use the combined training and test images for clustering; this is a transductive clustering experiment, not held-out classification.
-
-
+| [mnist.ipynb](./mnist.ipynb) | Start here for the main experiment. Train either VAE architecture, inspect assignment weights, export results or resume from a checkpoint. |
+| [functions.ipynb](./functions.ipynb) | Read the shared implementation of data loading, AE/VAE models, factorization, assignment updates, the two-optimizer training loop and evaluation metrics. |
+| [baselines.ipynb](./baselines.ipynb) | Compare raw-feature k-means, Gaussian mixtures and NMF with clustering on frozen AE/VAE embeddings. Examine how factor initialization affects fixed-feature clustering. |
+| [deep_clustering.ipynb](./deep_clustering.ipynb) | Run neural clustering comparisons, including DEC, IDEC, DCN, VaDE, ADMM-based clustering, CNN pseudo-labeling and joint AE/VAE + k-means. |
+| [spectralnet.ipynb](./spectralnet.ipynb) | Compare spectral embeddings built with Euclidean affinities and affinities learned by a Siamese network. |
+| [synthetic.ipynb](./synthetic.ipynb) | Inspect six 2D datasets, including moons, circles and blobs. Compare the original points, AE/VAE embeddings and jointly trained embeddings visually. |
+| [matrix_factorization.ipynb](./matrix_factorization.ipynb) | Study the factor updates in isolation, from masked low-rank factorization and alternating least squares to NMF, Semi-NMF, symmetric NMF and early binary updates. |
+| [analysis.ipynb](./analysis.ipynb) | Inspect t-SNE plots, confusion matrices and reconstructions. Enable individual experiments to compare loss terms, cluster counts, architectures and assignment regularizers. |
+| [reuters_fashion.ipynb](./reuters_fashion.ipynb) | Run Fashion-MNIST or prepare Reuters-10K from RCV1. For Reuters, choose `raw_tokens` or `sklearn_variant` to build `data/reuters10k.npz`, then add `reuters10k` to `dataset_names`. |
+| [MasterThesis_HangLyu.pdf](./MasterThesis_HangLyu.pdf) | Read the model objective and training algorithm in Chapter 4, dataset and evaluation definitions in Chapter 5, and results in Chapter 6 and Appendix C. |
+| [requirements.txt](./requirements.txt) | Install the PyTorch, scientific Python and JupyterLab dependencies used by the notebooks. |
+| [README.md](./README.md) | Project overview, run instructions, benchmark summary and file guide. |
